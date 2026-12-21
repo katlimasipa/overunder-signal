@@ -155,11 +155,11 @@ describe("Deriv bot", () => {
     bot.pause();
   });
 
-  it("waits for two consecutive zero/one ticks before each Over 1 trade", async () => {
+  it("waits for one failed cycle before each Over 1 trade", async () => {
     const socket = new FakeDerivSocket();
     const bot = new DerivBot(
       socket as unknown as DerivSocketClient,
-      { ...options, waitForFailedCycle: true },
+      { ...options, failedCyclesToWait: 1 },
       { onTrade: vi.fn(), onPnl: vi.fn(), onStop: vi.fn(), onError: vi.fn() },
     );
     await bot.start();
@@ -197,11 +197,49 @@ describe("Deriv bot", () => {
     bot.pause();
   });
 
+  it("waits for the selected number of failed cycles and resets the count after each entry", async () => {
+    const socket = new FakeDerivSocket();
+    const bot = new DerivBot(
+      socket as unknown as DerivSocketClient,
+      { ...options, failedCyclesToWait: 2 },
+      { onTrade: vi.fn(), onPnl: vi.fn(), onStop: vi.fn(), onError: vi.fn() },
+    );
+    await bot.start();
+
+    socket.emitTick(1, "4.550");
+    socket.emitTick(2, "4.552"); // A non-low digit breaks the pair.
+    socket.emitTick(3, "4.550");
+    socket.emitTick(4, "4.551"); // First failed cycle.
+    expect(socket.requests.filter((request) => "proposal" in request)).toHaveLength(0);
+    socket.emitTick(5, "4.550");
+    socket.emitTick(6, "4.551"); // Second failed cycle enters Over 1.
+
+    await until(
+      () =>
+        socket.requests.filter((request) => "proposal" in request).length === 1 &&
+        socket.contractHandler !== null,
+    );
+    socket.settle(0.8);
+    await until(() => !bot.isBusy);
+
+    socket.emitTick(7, "4.550");
+    socket.emitTick(8, "4.551"); // One fresh cycle is not enough after the win.
+    expect(socket.requests.filter((request) => "proposal" in request)).toHaveLength(1);
+    socket.emitTick(9, "4.550");
+    socket.emitTick(10, "4.551");
+    await until(
+      () =>
+        socket.requests.filter((request) => "proposal" in request).length === 2 &&
+        socket.contractHandler !== null,
+    );
+    bot.pause();
+  });
+
   it("waits for an eight or nine before each Under 8 recovery trade", async () => {
     const socket = new FakeDerivSocket();
     const bot = new DerivBot(
       socket as unknown as DerivSocketClient,
-      { ...options, waitForFailedCycle: true, initialLossStreak: 1 },
+      { ...options, failedCyclesToWait: 1, initialLossStreak: 1 },
       { onTrade: vi.fn(), onPnl: vi.fn(), onStop: vi.fn(), onError: vi.fn() },
     );
     await bot.start();
@@ -241,7 +279,7 @@ describe("Deriv bot", () => {
     const onStop = vi.fn();
     const bot = new DerivBot(
       socket as unknown as DerivSocketClient,
-      { ...options, waitForFailedCycle: true, takeProfit: 0.5 },
+      { ...options, failedCyclesToWait: 1, takeProfit: 0.5 },
       { onTrade: vi.fn(), onPnl: vi.fn(), onStop, onError: vi.fn() },
     );
     await bot.start();
@@ -266,7 +304,7 @@ describe("Deriv bot", () => {
         baseStake: 0.5,
         takeProfit: null,
         stopLoss: 0.5,
-        waitForFailedCycle: true,
+        failedCyclesToWait: 1,
       },
       { onTrade: vi.fn(), onPnl: vi.fn(), onStop, onError: vi.fn() },
     );
