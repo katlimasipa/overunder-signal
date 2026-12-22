@@ -117,6 +117,7 @@ function Dashboard() {
   const [duration, setDuration] = useState("1");
   const [multiplier, setMultiplier] = useState(1.5);
   const [failedCyclesToWait, setFailedCyclesToWait] = useState(0);
+  const [recoveryPreviewStrategy, setRecoveryPreviewStrategy] = useState<"under8" | "over1">("under8");
   const [takeProfitEnabled, setTakeProfitEnabled] = useState(true);
   const [takeProfit, setTakeProfit] = useState("25.00");
   const [stopLossEnabled, setStopLossEnabled] = useState(true);
@@ -1134,6 +1135,25 @@ function Dashboard() {
                     Each failed cycle is two consecutive 0 or 1 ticks.
                   </p>
                 </Field>
+                <Field label="Recovery strategy preview">
+                  <Select
+                    value={recoveryPreviewStrategy}
+                    onValueChange={(value) =>
+                      setRecoveryPreviewStrategy(value === "over1" ? "over1" : "under8")
+                    }
+                  >
+                    <SelectTrigger aria-label="Recovery strategy preview">
+                      <SelectValue />
+                    </SelectTrigger>
+                    <SelectContent>
+                      <SelectItem value="under8">Under 8 until win</SelectItem>
+                      <SelectItem value="over1">Continue with Over 1</SelectItem>
+                    </SelectContent>
+                  </Select>
+                  <p className="mt-1.5 text-xs leading-5 text-muted-foreground">
+                    Preview only; this choice does not change trade execution.
+                  </p>
+                </Field>
                 <div className="rounded-md bg-brand-soft p-3">
                   <p className="text-xs font-bold uppercase tracking-[0.08em] text-brand">
                     Entry rule
@@ -1154,6 +1174,29 @@ function Dashboard() {
                       ? "After a loss, wait for an 8 or 9 before each Under 8 recovery."
                       : "After a loss, use Under 8 until it wins, then resume analysis."}
                   </p>
+                  <div className="mt-3 border-t border-brand/15 pt-3">
+                    <p className="text-xs font-bold uppercase tracking-[0.08em] text-brand">
+                      Recovery preview
+                    </p>
+                    <p className="mt-1.5 text-sm leading-5">
+                      {recoveryPreviewStrategy === "over1" ? (
+                        <>
+                          After a loss, repeat <span className="font-bold text-brand">Over 1</span> on
+                          digits <span className="numeric font-semibold">0</span> or{" "}
+                          <span className="numeric font-semibold">1</span> until a win.
+                        </>
+                      ) : (
+                        <>
+                          After a loss, use <span className="font-bold text-brand">Under 8</span> on
+                          digits <span className="numeric font-semibold">8</span> or{" "}
+                          <span className="numeric font-semibold">9</span> until a win.
+                        </>
+                      )}
+                    </p>
+                    <p className="mt-2 text-xs leading-[1.6] text-muted-foreground">
+                      This is a strategy preview; it does not change the bot’s current trade behavior.
+                    </p>
+                  </div>
                 </div>
               </div>
             </section>
