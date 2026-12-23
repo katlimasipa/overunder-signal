@@ -1156,7 +1156,7 @@ function Dashboard() {
                 </Field>
                 <div className="rounded-md bg-brand-soft p-3">
                   <p className="text-xs font-bold uppercase tracking-[0.08em] text-brand">
-                    Entry rule
+                    Current bot rules
                   </p>
                   <p className="mt-1.5 text-sm leading-5">
                     {failedCyclesToWait > 0 ? (
@@ -1171,8 +1171,8 @@ function Dashboard() {
                   </p>
                   <p className="mt-2 text-xs leading-[1.6] text-muted-foreground">
                     {failedCyclesToWait > 0
-                      ? "After a loss, wait for an 8 or 9 before each Under 8 recovery."
-                      : "After a loss, use Under 8 until it wins, then resume analysis."}
+                      ? "Current bot recovery: wait for an 8 or 9, then use Under 8."
+                      : "Current bot recovery: use Under 8 until it wins, then resume analysis."}
                   </p>
                   <div className="mt-3 border-t border-brand/15 pt-3">
                     <p className="text-xs font-bold uppercase tracking-[0.08em] text-brand">
