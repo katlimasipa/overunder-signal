@@ -10,8 +10,8 @@
 import { defineConfig } from "@lovable.dev/vite-tanstack-config";
 
 export default defineConfig({
-  // Compile the TanStack Start server for the Node.js runtime.
-  nitro: { preset: "node-server" },
+  // Use Vercel Functions preset on Vercel and Node.js server preset elsewhere.
+  nitro: { preset: process.env["VERCEL"] ? "vercel" : "node-server" },
   vite: {
     server: {
       host: "0.0.0.0",
