@@ -409,4 +409,74 @@ describe("Deriv bot", () => {
     expect(onStop).toHaveBeenCalledWith("Bot paused before the contract was placed.");
     expect(bot.isBusy).toBe(false);
   });
+
+  it("keeps placing Over 1 on zero or one after a loss when over1 recovery is selected", async () => {
+    const socket = new FakeDerivSocket();
+    let latestLossStreak = 0;
+    const bot = new DerivBot(
+      socket as unknown as DerivSocketClient,
+      { ...options, recoveryStrategy: "over1" },
+      {
+        onTrade: vi.fn(),
+        onPnl: (_pnl, streak) => {
+          latestLossStreak = streak;
+        },
+        onStop: vi.fn(),
+        onError: vi.fn(),
+      },
+    );
+    await bot.start();
+
+    socket.emitTick(1, "4.551");
+    await until(() => socket.contractHandler !== null);
+    socket.settle(-1);
+    await until(() => !bot.isBusy);
+    expect(latestLossStreak).toBe(1);
+
+    socket.emitTick(2, "4.854");
+    socket.emitTick(3, "4.858");
+    socket.emitTick(4, "4.859");
+    expect(socket.requests.filter((request) => "proposal" in request)).toHaveLength(1);
+
+    socket.emitTick(5, "4.850");
+    await until(
+      () =>
+        socket.requests.filter((request) => "proposal" in request).length === 2 &&
+        socket.contractHandler !== null,
+    );
+    expect(socket.requests.filter((request) => "proposal" in request)[1]).toMatchObject({
+      contract_type: "DIGITOVER",
+      barrier: "1",
+      amount: 1.5,
+    });
+    socket.settle(0.8);
+    await until(() => !bot.isBusy);
+    expect(latestLossStreak).toBe(0);
+    bot.pause();
+  });
+
+  it("waits for zero or one instead of eight or nine during over1 recovery with failed-cycle filter", async () => {
+    const socket = new FakeDerivSocket();
+    const bot = new DerivBot(
+      socket as unknown as DerivSocketClient,
+      { ...options, failedCyclesToWait: 1, recoveryStrategy: "over1", initialLossStreak: 1 },
+      { onTrade: vi.fn(), onPnl: vi.fn(), onStop: vi.fn(), onError: vi.fn() },
+    );
+    await bot.start();
+
+    socket.emitTick(1, "4.858");
+    socket.emitTick(2, "4.859");
+    expect(socket.requests.filter((request) => "proposal" in request)).toHaveLength(0);
+
+    socket.emitTick(3, "4.851");
+    await until(() => socket.contractHandler !== null);
+    expect(socket.requests.filter((request) => "proposal" in request)[0]).toMatchObject({
+      contract_type: "DIGITOVER",
+      barrier: "1",
+      amount: 1.5,
+    });
+    socket.settle(0.8);
+    await until(() => !bot.isBusy);
+    bot.pause();
+  });
 });

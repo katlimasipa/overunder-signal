@@ -5,6 +5,7 @@ import {
   signalForDigit,
   stakeForLossStreak,
   tradeResult,
+  type RecoveryStrategy,
   type StrategyTrade,
 } from "@/lib/over-under-strategy";
 
@@ -17,6 +18,7 @@ export interface BotOptions {
   takeProfit: number | null;
   stopLoss: number | null;
   failedCyclesToWait?: number;
+  recoveryStrategy?: RecoveryStrategy;
   initialPnl?: number;
   initialLossStreak?: number;
 }
@@ -109,12 +111,17 @@ export class DerivBot {
     const digit = lastDigit(tick.quote, tick.pip_size ?? 2);
     if (digit === null) return;
 
+    const recoveryStrategy = this.options.recoveryStrategy ?? "under8";
     const failedCyclesToWait = Math.max(0, Math.floor(this.options.failedCyclesToWait ?? 0));
     if (failedCyclesToWait > 0) {
       if (this.lossStreak > 0) {
         this.failedCyclePrimed = false;
         this.failedCyclesConfirmed = 0;
-        if (digit !== 8 && digit !== 9) return;
+        if (recoveryStrategy === "over1") {
+          if (digit !== 0 && digit !== 1) return;
+        } else if (digit !== 8 && digit !== 9) {
+          return;
+        }
       } else {
         const isOverOneFailureDigit = digit === 0 || digit === 1;
         if (!isOverOneFailureDigit) {
@@ -137,7 +144,7 @@ export class DerivBot {
       }
     }
 
-    const signal = signalForDigit(digit, this.lossStreak);
+    const signal = signalForDigit(digit, this.lossStreak, recoveryStrategy);
     if (!signal) return;
 
     const stake = stakeForLossStreak(
