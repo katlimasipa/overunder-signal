@@ -11,6 +11,7 @@ import {
   signalForDigit,
   stakeForLossStreak,
   tradeResult,
+  type RecoveryStrategy,
   type StrategyTrade,
 } from "@/lib/over-under-strategy";
 
@@ -22,7 +23,8 @@ export interface BotOptions {
   recoveryMultiplier: number;
   takeProfit: number | null;
   stopLoss: number | null;
-  waitForFailedCycle?: boolean;
+  failedCyclesToWait?: number;
+  recoveryStrategy?: RecoveryStrategy;
   initialPnl?: number;
   initialLossStreak?: number;
 }
@@ -50,7 +52,8 @@ export class DerivBot {
   private pnl: number;
   private lossStreak: number;
   private lastEpoch: number | null = null;
-  private overOneFailurePrimed = false;
+  private failedCyclePrimed = false;
+  private failedCyclesConfirmed = 0;
   private removeTickListener: (() => void) | null = null;
   private removeCloseListener: (() => void) | null = null;
   private forgetTicks: (() => void) | null = null;
@@ -130,22 +133,40 @@ export class DerivBot {
     const digit = lastDigit(tick.quote, tick.pip_size ?? 2);
     if (digit === null) return;
 
-    if (this.options.waitForFailedCycle) {
+    const recoveryStrategy = this.options.recoveryStrategy ?? "under8";
+    const failedCyclesToWait = Math.max(0, Math.floor(this.options.failedCyclesToWait ?? 0));
+    if (failedCyclesToWait > 0) {
       if (this.lossStreak > 0) {
-        this.overOneFailurePrimed = false;
-        if (digit !== 8 && digit !== 9) return;
+        this.failedCyclePrimed = false;
+        this.failedCyclesConfirmed = 0;
+        if (recoveryStrategy === "over1") {
+          if (digit !== 0 && digit !== 1) return;
+        } else if (digit !== 8 && digit !== 9) {
+          return;
+        }
       } else {
         const isOverOneFailureDigit = digit === 0 || digit === 1;
-        const failedCycleConfirmed = this.overOneFailurePrimed && isOverOneFailureDigit;
-        this.overOneFailurePrimed = isOverOneFailureDigit;
-        if (!failedCycleConfirmed) return;
+        if (!isOverOneFailureDigit) {
+          this.failedCyclePrimed = false;
+          return;
+        }
 
-        // The confirming tick starts the live trade; require a fresh pair after it settles.
-        this.overOneFailurePrimed = false;
+        if (this.failedCyclePrimed) {
+          this.failedCyclesConfirmed += 1;
+          this.failedCyclePrimed = false;
+        } else {
+          this.failedCyclePrimed = true;
+          return;
+        }
+
+        if (this.failedCyclesConfirmed < failedCyclesToWait) return;
+
+        // Count fresh failed cycles before every entry.
+        this.failedCyclesConfirmed = 0;
       }
     }
 
-    const signal = signalForDigit(digit, this.lossStreak);
+    const signal = signalForDigit(digit, this.lossStreak, recoveryStrategy);
     if (!signal) return;
 
     const stake = stakeForLossStreak(
@@ -197,7 +218,8 @@ export class DerivBot {
     this.forgetTicks = null;
     this.unwatchContract?.();
     this.unwatchContract = null;
-    this.overOneFailurePrimed = false;
+    this.failedCyclePrimed = false;
+    this.failedCyclesConfirmed = 0;
     this.callbacks.onConnection?.("reconnecting");
     this.scheduleReconnect();
   }

@@ -35,6 +35,21 @@ describe("Over / Under strategy", () => {
     expect(signalForDigit(1, 0)?.label).toBe("Over 1");
   });
 
+  it("keeps trading Over 1 on zero or one after a loss when over1 recovery is selected", () => {
+    expect(signalForDigit(4, 1, "over1")).toBeNull();
+    expect(signalForDigit(8, 2, "over1")).toBeNull();
+    expect(signalForDigit(0, 1, "over1")).toEqual({
+      contractType: "DIGITOVER",
+      barrier: "1",
+      label: "Over 1",
+    });
+    expect(signalForDigit(1, 2, "over1")).toEqual({
+      contractType: "DIGITOVER",
+      barrier: "1",
+      label: "Over 1",
+    });
+  });
+
   it("applies the selected multiplier once per consecutive loss", () => {
     expect(stakeForLossStreak(1, 1.5, 0)).toBe(1);
     expect(stakeForLossStreak(1, 1.5, 1)).toBe(1.5);

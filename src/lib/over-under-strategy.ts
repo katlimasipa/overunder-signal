@@ -1,3 +1,5 @@
+export type RecoveryStrategy = "under8" | "over1";
+
 export interface StrategySignal {
   contractType: "DIGITOVER" | "DIGITUNDER";
   barrier: "1" | "8";
@@ -26,8 +28,19 @@ export function lastDigit(quote: number | string, pipSize = 2): number | null {
   return Number.isInteger(digit) && digit >= 0 && digit <= 9 ? digit : null;
 }
 
-export function signalForDigit(digit: number, recoveryLosses: number): StrategySignal | null {
-  if (recoveryLosses > 0) return { contractType: "DIGITUNDER", barrier: "8", label: "Under 8" };
+export function signalForDigit(
+  digit: number,
+  recoveryLosses: number,
+  recoveryStrategy: RecoveryStrategy = "under8",
+): StrategySignal | null {
+  if (recoveryLosses > 0) {
+    if (recoveryStrategy === "over1") {
+      return digit === 0 || digit === 1
+        ? { contractType: "DIGITOVER", barrier: "1", label: "Over 1" }
+        : null;
+    }
+    return { contractType: "DIGITUNDER", barrier: "8", label: "Under 8" };
+  }
   if (digit === 0 || digit === 1)
     return { contractType: "DIGITOVER", barrier: "1", label: "Over 1" };
   return null;

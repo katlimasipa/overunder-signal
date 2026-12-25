@@ -14,6 +14,7 @@ import {
   RotateCcw,
   Save,
   ShieldCheck,
+  SlidersHorizontal,
   Square,
   Sun,
   TrendingUp,
@@ -52,7 +53,7 @@ import {
   type DerivTick,
 } from "@/lib/deriv-socket";
 import { DERIV_MARKETS, type DerivAccount } from "@/lib/deriv-shared";
-import { lastDigit, type StrategyTrade } from "@/lib/over-under-strategy";
+import { lastDigit, type RecoveryStrategy, type StrategyTrade } from "@/lib/over-under-strategy";
 import {
   createTradingSession,
   finishTradingSession,
@@ -118,7 +119,8 @@ function Dashboard() {
   const [stake, setStake] = useState("1.00");
   const [duration, setDuration] = useState("1");
   const [multiplier, setMultiplier] = useState(1.5);
-  const [waitForFailedCycle, setWaitForFailedCycle] = useState(false);
+  const [failedCyclesToWait, setFailedCyclesToWait] = useState(0);
+  const [recoveryStrategy, setRecoveryStrategy] = useState<RecoveryStrategy>("under8");
   const [takeProfitEnabled, setTakeProfitEnabled] = useState(true);
   const [takeProfit, setTakeProfit] = useState("25.00");
   const [stopLossEnabled, setStopLossEnabled] = useState(true);
@@ -147,7 +149,7 @@ function Dashboard() {
   const [historySaved, setHistorySaved] = useState(true);
   const [installPrompt, setInstallPrompt] = useState<InstallPromptEvent | null>(null);
   const [iosInstallAvailable, setIosInstallAvailable] = useState(false);
-  const [activeMobileSection, setActiveMobileSection] = useState("workspace");
+  const [activeMobileSection, setActiveMobileSection] = useState("live");
   const [hasOpenTrade, setHasOpenTrade] = useState(false);
   const [notice, setNotice] = useState("");
   const publicSocketRef = useRef<DerivSocketClient | null>(null);
@@ -190,21 +192,30 @@ function Dashboard() {
   const previousDigit = feed.at(-2)?.digit;
   const isLowDigit = latestTick?.digit === 0 || latestTick?.digit === 1;
   const previousWasLowDigit = previousDigit === 0 || previousDigit === 1;
-  const currentSignal = waitForFailedCycle
-    ? lossStreak > 0
-      ? latestTick?.digit === 8 || latestTick?.digit === 9
-        ? "Under 8 · failed cycle"
-        : "Waiting for 8 or 9"
-      : isLowDigit
-        ? previousWasLowDigit
-          ? "Over 1 · failure confirmed"
-          : "Confirming failed cycle"
-        : "Waiting for 0 or 1"
-    : lossStreak > 0
-      ? "Under 8 · recovery"
-      : isLowDigit
-        ? "Over 1 · entry"
-        : "Waiting for 0 or 1";
+  const currentSignal =
+    failedCyclesToWait > 0
+      ? lossStreak > 0
+        ? recoveryStrategy === "over1"
+          ? isLowDigit
+            ? "Over 1 · recovery"
+            : "Waiting for 0 or 1"
+          : latestTick?.digit === 8 || latestTick?.digit === 9
+            ? "Under 8 · recovery"
+            : "Waiting for 8 or 9"
+        : isLowDigit
+          ? previousWasLowDigit
+            ? `Confirming failed cycle · ${failedCyclesToWait} required`
+            : "Confirming failed cycle"
+          : `Waiting for ${failedCyclesToWait} failed cycle${failedCyclesToWait === 1 ? "" : "s"}`
+      : lossStreak > 0
+        ? recoveryStrategy === "over1"
+          ? isLowDigit
+            ? "Over 1 · recovery"
+            : "Waiting for 0 or 1"
+          : "Under 8 · recovery"
+        : isLowDigit
+          ? "Over 1 · entry"
+          : "Waiting for 0 or 1";
   const botStatus = isRunning
     ? botReconnecting
       ? "Reconnecting"
@@ -601,7 +612,8 @@ function Dashboard() {
           recoveryMultiplier: multiplier,
           takeProfit: takeProfitValue,
           stopLoss: stopLossValue,
-          waitForFailedCycle,
+          failedCyclesToWait,
+          recoveryStrategy,
           initialPnl: 0,
           initialLossStreak: 0,
         },
@@ -773,8 +785,8 @@ function Dashboard() {
     <div
       className={
         isDark
-          ? "dark min-h-[100dvh] bg-background pb-24 text-foreground lg:pb-0"
-          : "min-h-[100dvh] bg-background pb-24 text-foreground lg:pb-0"
+          ? "dark min-h-[100dvh] bg-background pb-36 text-foreground lg:pb-0"
+          : "min-h-[100dvh] bg-background pb-36 text-foreground lg:pb-0"
       }
     >
       <header className="sticky top-0 z-30 border-b border-border bg-background/95 backdrop-blur-sm">
@@ -873,7 +885,7 @@ function Dashboard() {
         id="workspace"
         className="mx-auto max-w-[1760px] scroll-mt-16 px-3 py-3 sm:px-5 lg:py-4 xl:px-8"
       >
-        <div className="mb-3 flex flex-col items-stretch gap-2 sm:flex-row sm:flex-wrap sm:items-center sm:justify-between sm:gap-3">
+        <div className="mb-3 hidden flex-col items-stretch gap-2 lg:flex lg:flex-row lg:flex-wrap lg:items-center lg:justify-between lg:gap-3">
           <div className="min-w-0 dashboard-enter">
             <div className="mb-1 flex flex-wrap items-center gap-2">
               <span className="text-xs font-bold uppercase tracking-[0.12em] text-brand">
@@ -966,7 +978,9 @@ function Dashboard() {
           </p>
         )}
 
-        <div className="mb-3 grid grid-cols-2 gap-2 sm:grid-cols-3 xl:grid-cols-5">
+        <div
+          className={`mb-3 grid-cols-2 gap-2 sm:grid-cols-3 xl:grid-cols-5 ${activeMobileSection === "live" ? "grid" : "hidden lg:grid"}`}
+        >
           <Metric
             label="Session P/L"
             value={formatMoney(sessionPnl, selectedAccount?.currency ?? "USD")}
@@ -998,29 +1012,33 @@ function Dashboard() {
           />
         </div>
 
-        <TradeHistoryPanel
-          selectedTab={selectedTab}
-          onTabChange={setSelectedTab}
-          trades={tradeLogTrades}
-          totalTrades={trades.length}
-          sessions={sessions}
-          currentSessionId={currentSessionId}
-          selectedTradeSessionId={selectedTradeSessionId}
-          onReturnToCurrentSession={() => setSelectedTradeSessionId(null)}
-          onViewSession={(sessionId) => {
-            setSelectedTradeSessionId(sessionId);
-            setSelectedTab("trades");
-          }}
-          historyReady={historyReady}
-          historySaved={historySaved}
-          onExport={() => void exportTrades()}
-        />
+        <div className={activeMobileSection === "history" ? "block" : "hidden lg:block"}>
+          <TradeHistoryPanel
+            selectedTab={selectedTab}
+            onTabChange={setSelectedTab}
+            trades={tradeLogTrades}
+            totalTrades={trades.length}
+            sessions={sessions}
+            currentSessionId={currentSessionId}
+            selectedTradeSessionId={selectedTradeSessionId}
+            onReturnToCurrentSession={() => setSelectedTradeSessionId(null)}
+            onViewSession={(sessionId) => {
+              setSelectedTradeSessionId(sessionId);
+              setSelectedTab("trades");
+            }}
+            historyReady={historyReady}
+            historySaved={historySaved}
+            onExport={() => void exportTrades()}
+          />
+        </div>
 
-        <div className="mt-4 grid gap-3 xl:grid-cols-[minmax(250px,300px)_minmax(0,1fr)_minmax(235px,270px)]">
-          <aside className="flex flex-col gap-3 dashboard-enter">
+        <div className="mt-0 grid gap-3 lg:mt-4 xl:grid-cols-[minmax(250px,300px)_minmax(0,1fr)_minmax(235px,270px)]">
+          <aside
+            className={`flex-col gap-3 dashboard-enter ${activeMobileSection === "account" || activeMobileSection === "strategy" || activeMobileSection === "risk" ? "flex" : "hidden lg:flex"}`}
+          >
             <section
               id="account"
-              className="scroll-mt-16 rounded-lg border border-border bg-card p-3 sm:p-4"
+              className={`scroll-mt-16 rounded-lg border border-border bg-card p-3 sm:p-4 ${activeMobileSection === "account" ? "block" : "hidden lg:block"}`}
             >
               <SectionHeading
                 title="Connection"
@@ -1090,7 +1108,10 @@ function Dashboard() {
               )}
             </section>
 
-            <section className="rounded-lg border border-border bg-card p-3 sm:p-4">
+            <section
+              id="strategy"
+              className={`scroll-mt-16 rounded-lg border border-border bg-card p-3 sm:p-4 ${activeMobileSection === "strategy" ? "block" : "hidden lg:block"}`}
+            >
               <SectionHeading title="Strategy" note="OVER / UNDER" />
               <div className="mt-4 space-y-4">
                 <Field label="Market">
@@ -1138,24 +1159,55 @@ function Dashboard() {
                     </Select>
                   </Field>
                 </div>
-                <SettingRow
-                  label="Wait for failed cycle"
-                  description={
-                    waitForFailedCycle
-                      ? "Wait for a failed Over 1 or Under 8 setup before each entry."
-                      : "Off — trade when the regular strategy signal appears."
-                  }
-                  checked={waitForFailedCycle}
-                  onCheckedChange={setWaitForFailedCycle}
-                  disabled={isRunning || botBusy || hasOpenTrade}
-                />
+                <Field label="Failed cycles before Over 1">
+                  <Select
+                    value={String(failedCyclesToWait)}
+                    onValueChange={(value) => setFailedCyclesToWait(Number(value))}
+                    disabled={isRunning || botBusy || hasOpenTrade}
+                  >
+                    <SelectTrigger aria-label="Failed cycles before Over 1">
+                      <SelectValue />
+                    </SelectTrigger>
+                    <SelectContent>
+                      <SelectItem value="0">0 · No wait</SelectItem>
+                      <SelectItem value="1">1 failed cycle</SelectItem>
+                      <SelectItem value="2">2 failed cycles</SelectItem>
+                      <SelectItem value="3">3 failed cycles</SelectItem>
+                      <SelectItem value="4">4 failed cycles</SelectItem>
+                      <SelectItem value="5">5 failed cycles</SelectItem>
+                    </SelectContent>
+                  </Select>
+                  <p className="mt-1.5 text-xs leading-5 text-muted-foreground">
+                    Each failed cycle is two consecutive 0 or 1 ticks.
+                  </p>
+                </Field>
+                <Field label="Recovery strategy">
+                  <Select
+                    value={recoveryStrategy}
+                    onValueChange={(value) =>
+                      setRecoveryStrategy(value === "over1" ? "over1" : "under8")
+                    }
+                    disabled={isRunning || botBusy || hasOpenTrade}
+                  >
+                    <SelectTrigger aria-label="Recovery strategy">
+                      <SelectValue />
+                    </SelectTrigger>
+                    <SelectContent>
+                      <SelectItem value="under8">Under 8 until win</SelectItem>
+                      <SelectItem value="over1">Continue with Over 1</SelectItem>
+                    </SelectContent>
+                  </Select>
+                  <p className="mt-1.5 text-xs leading-5 text-muted-foreground">
+                    Applied to live trades after a loss until a win resets the streak.
+                  </p>
+                </Field>
                 <div className="rounded-md bg-brand-soft p-3">
                   <p className="text-xs font-bold uppercase tracking-[0.08em] text-brand">
-                    Entry rule
+                    Current bot rules
                   </p>
                   <p className="mt-1.5 text-sm leading-5">
-                    {waitForFailedCycle ? (
-                      "Wait for two consecutive 0 or 1 ticks before placing Over 1."
+                    {failedCyclesToWait > 0 ? (
+                      `Wait for ${failedCyclesToWait} failed cycle${failedCyclesToWait === 1 ? "" : "s"} before placing Over 1.`
                     ) : (
                       <>
                         When the latest digit is <span className="numeric font-semibold">0</span> or{" "}
@@ -1165,9 +1217,11 @@ function Dashboard() {
                     )}
                   </p>
                   <p className="mt-2 text-xs leading-[1.6] text-muted-foreground">
-                    {waitForFailedCycle
-                      ? "After a loss, wait for an 8 or 9 before each Under 8 recovery."
-                      : "After a loss, use Under 8 until it wins, then resume analysis."}
+                    {recoveryStrategy === "over1"
+                      ? "After a loss, repeat Over 1 on digits 0 or 1 until it wins, then resume analysis."
+                      : failedCyclesToWait > 0
+                        ? "After a loss, wait for an 8 or 9, then use Under 8 until it wins."
+                        : "After a loss, use Under 8 until it wins, then resume analysis."}
                   </p>
                 </div>
               </div>
@@ -1175,7 +1229,7 @@ function Dashboard() {
 
             <section
               id="risk"
-              className="scroll-mt-16 rounded-lg border border-border bg-card p-3 sm:p-4"
+              className={`scroll-mt-16 rounded-lg border border-border bg-card p-3 sm:p-4 ${activeMobileSection === "risk" ? "block" : "hidden lg:block"}`}
             >
               <SectionHeading title="Risk limits" note="SESSION GUARDRAILS" />
               <div className="mt-4 space-y-4">
@@ -1227,7 +1281,10 @@ function Dashboard() {
             </section>
           </aside>
 
-          <div className="flex min-w-0 flex-col gap-3">
+          <div
+            id="live"
+            className={`min-w-0 scroll-mt-16 flex-col gap-3 ${activeMobileSection === "live" ? "flex" : "hidden lg:flex"}`}
+          >
             <div className="grid gap-3 2xl:grid-cols-[minmax(0,1.2fr)_minmax(300px,0.8fr)]">
               <section className="min-w-0 rounded-lg border border-border bg-card p-3 sm:p-4 dashboard-enter-delay">
                 <div className="flex flex-wrap items-start justify-between gap-3">
@@ -1430,7 +1487,9 @@ function Dashboard() {
             </section>
           </div>
 
-          <aside className="flex min-w-0 flex-col gap-3 dashboard-enter-delay">
+          <aside
+            className={`min-w-0 flex-col gap-3 dashboard-enter-delay ${activeMobileSection === "account" ? "flex" : "hidden lg:flex"}`}
+          >
             <section className="hidden rounded-lg border border-border bg-card p-3 sm:p-4 xl:block">
               <SectionHeading title="Session" note="LIVE RESULTS" />
               <div
@@ -1471,9 +1530,13 @@ function Dashboard() {
                   aria-label="Strategy explanation"
                   onClick={() =>
                     showNotice(
-                      waitForFailedCycle
-                        ? "The bot waits for two consecutive 0/1 ticks before Over 1, and waits for 8 or 9 before each Under 8 recovery, until a session limit is reached."
-                        : "The bot waits for a 0 or 1, trades Over 1, then recovers with Under 8 after a loss.",
+                      failedCyclesToWait > 0
+                        ? recoveryStrategy === "over1"
+                          ? `The bot waits for ${failedCyclesToWait} failed cycle${failedCyclesToWait === 1 ? "" : "s"} before Over 1. Each cycle is two consecutive 0/1 ticks. Recovery repeats Over 1 on 0 or 1 until a win or session limit is reached.`
+                          : `The bot waits for ${failedCyclesToWait} failed cycle${failedCyclesToWait === 1 ? "" : "s"} before Over 1. Each cycle is two consecutive 0/1 ticks. Recovery waits for 8 or 9 before Under 8, until a session limit is reached.`
+                        : recoveryStrategy === "over1"
+                          ? "The bot waits for a 0 or 1, trades Over 1, then repeats Over 1 on 0 or 1 after a loss until a win."
+                          : "The bot waits for a 0 or 1, trades Over 1, then recovers with Under 8 after a loss.",
                     )
                   }
                 >
@@ -1485,8 +1548,11 @@ function Dashboard() {
                 <DetailRow label="Market" value={market.label} />
                 <DetailRow label="Entry trigger" value="Digit 0 or 1" />
                 <DetailRow label="First direction" value="Over 1" />
-                <DetailRow label="After a loss" value="Under 8 until win" />
-                <DetailRow label="Failed-cycle filter" value={waitForFailedCycle ? "On" : "Off"} />
+                <DetailRow
+                  label="After a loss"
+                  value={recoveryStrategy === "over1" ? "Over 1 until win" : "Under 8 until win"}
+                />
+                <DetailRow label="Failed cycles before Over 1" value={String(failedCyclesToWait)} />
                 <DetailRow label="Recovery" value={`×${multiplier}`} />
               </dl>
               <div className="mt-4 flex items-start gap-2 rounded-md border border-border bg-background p-3">
@@ -1518,30 +1584,91 @@ function Dashboard() {
         </div>
       </main>
 
-      <nav
-        aria-label="Main navigation"
-        className="fixed inset-x-0 bottom-0 z-40 border-t border-border bg-background/95 px-2 pt-2 pb-[calc(env(safe-area-inset-bottom)+0.5rem)] backdrop-blur-sm lg:hidden"
-      >
-        <div className="mx-auto grid max-w-lg grid-cols-4">
-          {[
-            { href: "#workspace", label: "Workspace", icon: LayoutDashboard },
-            { href: "#history", label: "History", icon: History },
-            { href: "#risk", label: "Risk", icon: ShieldCheck },
-            { href: "#account", label: "Account", icon: Disc3 },
-          ].map(({ href, label, icon: Icon }) => (
-            <a
-              key={href}
-              href={href}
-              aria-current={activeMobileSection === href.slice(1) ? "location" : undefined}
-              onClick={() => setActiveMobileSection(href.slice(1))}
-              className={`flex min-h-12 flex-col items-center justify-center gap-1 rounded-md text-[10px] font-medium transition-colors hover:bg-muted focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-ring ${activeMobileSection === href.slice(1) ? "text-brand" : "text-muted-foreground hover:text-foreground"}`}
+      <div className="fixed inset-x-0 bottom-0 z-40 border-t border-border bg-background/95 backdrop-blur-sm lg:hidden">
+        <div className="mx-auto flex max-w-lg items-center gap-1.5 border-b border-border/70 px-3 py-2">
+          <Button
+            size="sm"
+            className="h-9 flex-1 px-3"
+            onClick={isRunning ? pauseBot : startRequestedBot}
+            disabled={!historyReady || botBusy || (hasOpenTrade && !isRunning)}
+          >
+            {isRunning ? <Pause /> : <Play />}
+            {botBusy ? "Connecting…" : isRunning ? "Pause" : hasOpenTrade ? "Settling…" : "Start"}
+          </Button>
+          {(isRunning || hasOpenTrade) && (
+            <Button
+              variant="destructive"
+              size="sm"
+              className="h-9 px-3"
+              aria-label="Stop bot"
+              onClick={stopBot}
+              disabled={botBusy}
             >
-              <Icon className="size-4" aria-hidden="true" />
-              {label}
-            </a>
-          ))}
+              <Square />
+              Stop
+            </Button>
+          )}
+          <Button
+            variant="outline"
+            size="sm"
+            className="h-9 px-2.5"
+            aria-label="Save session"
+            onClick={saveCurrentSession}
+            disabled={
+              !currentSession ||
+              currentSession.status === "saved" ||
+              currentSession.status === "saving" ||
+              botBusy
+            }
+          >
+            <Save />
+            {currentSession?.status === "saving"
+              ? "Saving…"
+              : currentSession?.status === "saved"
+                ? "Saved"
+                : "Save"}
+          </Button>
+          <Button
+            variant="ghost"
+            size="sm"
+            className="h-9 px-2.5"
+            aria-label="Reset session"
+            onClick={resetSession}
+            disabled={!currentSession || isRunning || botBusy || hasOpenTrade}
+          >
+            <RotateCcw />
+            Reset
+          </Button>
         </div>
-      </nav>
+        <nav
+          aria-label="Main navigation"
+          className="px-2 pt-1.5 pb-[calc(env(safe-area-inset-bottom)+0.4rem)]"
+        >
+          <div className="mx-auto grid max-w-lg grid-cols-5">
+            {[
+              { id: "live", label: "Live", icon: TrendingUp },
+              { id: "strategy", label: "Strategy", icon: SlidersHorizontal },
+              { id: "risk", label: "Risk", icon: ShieldCheck },
+              { id: "history", label: "History", icon: History },
+              { id: "account", label: "Account", icon: Disc3 },
+            ].map(({ id, label, icon: Icon }) => (
+              <button
+                key={id}
+                type="button"
+                aria-current={activeMobileSection === id ? "page" : undefined}
+                onClick={() => {
+                  setActiveMobileSection(id);
+                  window.scrollTo(0, 0);
+                }}
+                className={`flex min-h-11 flex-col items-center justify-center gap-0.5 rounded-md text-[10px] font-medium transition-colors hover:bg-muted focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-ring ${activeMobileSection === id ? "text-brand" : "text-muted-foreground hover:text-foreground"}`}
+              >
+                <Icon className="size-4" aria-hidden="true" />
+                {label}
+              </button>
+            ))}
+          </div>
+        </nav>
+      </div>
 
       <footer className="border-t border-border">
         <div className="mx-auto flex max-w-[1760px] flex-wrap items-center justify-between gap-2 px-4 py-3 text-xs text-muted-foreground sm:px-6 lg:py-4 xl:px-8">
@@ -1569,7 +1696,7 @@ function Dashboard() {
       {notice && (
         <div
           role="status"
-          className="fixed bottom-20 left-1/2 z-50 flex max-w-[calc(100vw-2rem)] -translate-x-1/2 items-center gap-2 rounded-md border border-border bg-popover px-4 py-3 text-sm text-popover-foreground shadow-lg lg:bottom-4"
+          className="fixed bottom-36 left-1/2 z-50 flex max-w-[calc(100vw-2rem)] -translate-x-1/2 items-center gap-2 rounded-md border border-border bg-popover px-4 py-3 text-sm text-popover-foreground shadow-lg lg:bottom-4"
         >
           <span className="size-2 shrink-0 rounded-full bg-brand" />
           {notice}
@@ -1708,10 +1835,10 @@ function SectionHeading({ title, note }: { title: string; note?: string }) {
 
 function Field({ label, children }: { label: string; children: ReactNode }) {
   return (
-    <label className="block min-w-0 space-y-1.5">
-      <span className="text-xs font-semibold text-muted-foreground">{label}</span>
+    <div className="block min-w-0 space-y-1.5">
+      <span className="block text-xs font-semibold text-muted-foreground">{label}</span>
       {children}
-    </label>
+    </div>
   );
 }
 
@@ -1879,8 +2006,8 @@ function TradeHistoryPanel({
       id="history"
       className="min-w-0 scroll-mt-16 rounded-lg border border-border bg-card dashboard-enter-delay"
     >
-      <div className="flex flex-wrap items-center justify-between gap-2 border-b border-border px-3 py-2 sm:px-4">
-        <Tabs value={selectedTab} onValueChange={onTabChange}>
+      <Tabs value={selectedTab} onValueChange={onTabChange}>
+        <div className="flex flex-wrap items-center justify-between gap-2 border-b border-border px-3 py-2 sm:px-4">
           <TabsList className="h-8 bg-muted p-1">
             <TabsTrigger value="trades" className="h-6 px-2.5 text-xs">
               <LayoutDashboard className="mr-1.5 size-3.5" /> Trade log
@@ -1889,24 +2016,22 @@ function TradeHistoryPanel({
               <History className="mr-1.5 size-3.5" /> Session history
             </TabsTrigger>
           </TabsList>
-        </Tabs>
-        <Button variant="outline" size="sm" className="ml-auto h-8" onClick={onExport}>
-          <Download /> Export history
-        </Button>
-      </div>
-      <p
-        className={`border-b border-border px-3 py-1.5 text-[11px] sm:px-4 ${historyReady && !historySaved ? "text-destructive" : "text-muted-foreground"}`}
-        role="status"
-      >
-        {!historyReady
-          ? "Loading saved history…"
-          : !historySaved
-            ? "Could not save. Export a CSV backup."
-            : totalTrades >= MAX_SAVED_TRADES
-              ? "10,000 trade limit reached; oldest trades roll off. Export a full backup."
-              : "Saved on this device"}
-      </p>
-      <Tabs value={selectedTab} onValueChange={onTabChange}>
+          <Button variant="outline" size="sm" className="ml-auto h-8" onClick={onExport}>
+            <Download /> Export history
+          </Button>
+        </div>
+        <p
+          className={`border-b border-border px-3 py-1.5 text-[11px] sm:px-4 ${historyReady && !historySaved ? "text-destructive" : "text-muted-foreground"}`}
+          role="status"
+        >
+          {!historyReady
+            ? "Loading saved history…"
+            : !historySaved
+              ? "Could not save. Export a CSV backup."
+              : totalTrades >= MAX_SAVED_TRADES
+                ? "10,000 trade limit reached; oldest trades roll off. Export a full backup."
+                : "Saved on this device"}
+        </p>
         <TabsContent value="trades" className="m-0">
           {selectedTradeSessionId && selectedTradeSessionId !== currentSessionId && (
             <div className="flex items-center justify-between gap-2 border-b border-border px-3 py-2 sm:px-4">
