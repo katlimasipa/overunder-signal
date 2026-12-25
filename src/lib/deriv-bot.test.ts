@@ -103,7 +103,6 @@ const options: BotOptions = {
   currency: "USD",
   duration: 1,
   baseStake: 1,
-  recoveryMultiplier: 1.5,
   takeProfit: 25,
   stopLoss: 10,
 };
@@ -282,7 +281,7 @@ describe("Deriv bot", () => {
     expect(recoveryProposal).toMatchObject({
       contract_type: "DIGITUNDER",
       barrier: "8",
-      amount: 1.5,
+      amount: 6,
     });
     socket.settle(0.8);
     await until(() => !bot.isBusy);
@@ -397,10 +396,10 @@ describe("Deriv bot", () => {
     expect(socket.requests.filter((request) => "proposal" in request)[0]).toMatchObject({
       contract_type: "DIGITUNDER",
       barrier: "8",
-      amount: 1.5,
+      amount: 6,
     });
 
-    socket.settle(-1.5);
+    socket.settle(-6);
     await until(() => !bot.isBusy);
     socket.emitTick(3, "4.857");
     expect(socket.requests.filter((request) => "proposal" in request)).toHaveLength(1);
@@ -413,7 +412,7 @@ describe("Deriv bot", () => {
     expect(socket.requests.filter((request) => "proposal" in request)[1]).toMatchObject({
       contract_type: "DIGITUNDER",
       barrier: "8",
-      amount: 2.25,
+      amount: 36,
     });
     socket.settle(0.8);
     await until(() => !bot.isBusy);
@@ -515,12 +514,12 @@ describe("Deriv bot", () => {
     expect(proposal).toMatchObject({
       contract_type: "DIGITUNDER",
       barrier: "8",
-      amount: 2.25,
+      amount: 9,
     });
     expect(bot.isActive).toBe(true);
     expect(onStop).not.toHaveBeenCalled();
 
-    socket.settle(-2.25);
+    socket.settle(-9);
     await until(() => !bot.isBusy);
 
     expect(bot.isActive).toBe(false);
@@ -593,7 +592,7 @@ describe("Deriv bot", () => {
     expect(socket.requests.filter((request) => "proposal" in request)[1]).toMatchObject({
       contract_type: "DIGITOVER",
       barrier: "1",
-      amount: 1.5,
+      amount: 6,
     });
     socket.settle(0.8);
     await until(() => !bot.isBusy);
@@ -619,7 +618,7 @@ describe("Deriv bot", () => {
     expect(socket.requests.filter((request) => "proposal" in request)[0]).toMatchObject({
       contract_type: "DIGITOVER",
       barrier: "1",
-      amount: 1.5,
+      amount: 6,
     });
     socket.settle(0.8);
     await until(() => !bot.isBusy);

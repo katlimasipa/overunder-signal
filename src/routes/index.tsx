@@ -53,7 +53,13 @@ import {
   type DerivTick,
 } from "@/lib/deriv-socket";
 import { DERIV_MARKETS, type DerivAccount } from "@/lib/deriv-shared";
-import { lastDigit, type RecoveryStrategy, type StrategyTrade } from "@/lib/over-under-strategy";
+import {
+  lastDigit,
+  RECOVERY_MULTIPLIER,
+  stakeForLossStreak,
+  type RecoveryStrategy,
+  type StrategyTrade,
+} from "@/lib/over-under-strategy";
 import {
   createTradingSession,
   finishTradingSession,
@@ -102,8 +108,6 @@ function IndexPage() {
 type FeedPoint = { epoch: number; quote: number; pipSize: number; digit: number };
 type FeedStatus = "connecting" | "live" | "reconnecting" | "unavailable";
 
-const recoverySteps = [1, 1.5, 2, 3, 5];
-
 interface InstallPromptEvent extends Event {
   prompt: () => Promise<void>;
   userChoice: Promise<{ outcome: "accepted" | "dismissed"; platform: string }>;
@@ -118,7 +122,6 @@ function Dashboard() {
   const [symbol, setSymbol] = useState<string>("1HZ100V");
   const [stake, setStake] = useState("1.00");
   const [duration, setDuration] = useState("1");
-  const [multiplier, setMultiplier] = useState(1.5);
   const [failedCyclesToWait, setFailedCyclesToWait] = useState(0);
   const [recoveryStrategy, setRecoveryStrategy] = useState<RecoveryStrategy>("under8");
   const [takeProfitEnabled, setTakeProfitEnabled] = useState(true);
@@ -609,7 +612,6 @@ function Dashboard() {
           currency: selectedAccount.currency,
           duration: Number(duration),
           baseStake,
-          recoveryMultiplier: multiplier,
           takeProfit: takeProfitValue,
           stopLoss: stopLossValue,
           failedCyclesToWait,
@@ -1254,24 +1256,11 @@ function Dashboard() {
                       After a loss
                     </Badge>
                   </div>
-                  <div className="grid grid-cols-5 gap-1.5">
-                    {recoverySteps.map((step) => (
-                      <Button
-                        key={step}
-                        variant={multiplier === step ? "default" : "outline"}
-                        size="sm"
-                        className="min-w-0 px-1 text-xs numeric"
-                        aria-pressed={multiplier === step}
-                        onClick={() => setMultiplier(step)}
-                      >
-                        ×{step}
-                      </Button>
-                    ))}
-                  </div>
+                  <p className="numeric text-lg font-bold">×{RECOVERY_MULTIPLIER} fixed</p>
                   <p className="mt-2 text-xs leading-5 text-muted-foreground">
                     Next recovery stake:{" "}
                     {formatMoney(
-                      Number(stake) * multiplier ** Math.max(1, lossStreak),
+                      stakeForLossStreak(Number(stake), Math.max(1, lossStreak)),
                       selectedAccount?.currency ?? "USD",
                     )}
                     .
@@ -1553,7 +1542,7 @@ function Dashboard() {
                   value={recoveryStrategy === "over1" ? "Over 1 until win" : "Under 8 until win"}
                 />
                 <DetailRow label="Failed cycles before Over 1" value={String(failedCyclesToWait)} />
-                <DetailRow label="Recovery" value={`×${multiplier}`} />
+                <DetailRow label="Recovery" value={`×${RECOVERY_MULTIPLIER}`} />
               </dl>
               <div className="mt-4 flex items-start gap-2 rounded-md border border-border bg-background p-3">
                 <ShieldCheck className="mt-0.5 size-4 shrink-0 text-brand" />

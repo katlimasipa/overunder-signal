@@ -1,4 +1,5 @@
 export type RecoveryStrategy = "under8" | "over1";
+export const RECOVERY_MULTIPLIER = 6;
 
 export interface StrategySignal {
   contractType: "DIGITOVER" | "DIGITUNDER";
@@ -46,12 +47,8 @@ export function signalForDigit(
   return null;
 }
 
-export function stakeForLossStreak(
-  baseStake: number,
-  multiplier: number,
-  lossStreak: number,
-): number {
-  return Math.round(baseStake * multiplier ** Math.max(0, lossStreak) * 100) / 100;
+export function stakeForLossStreak(baseStake: number, lossStreak: number): number {
+  return Math.round(baseStake * RECOVERY_MULTIPLIER ** Math.max(0, lossStreak) * 100) / 100;
 }
 
 export function isContractSettled(contract: Record<string, unknown>): boolean {

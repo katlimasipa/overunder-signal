@@ -50,10 +50,11 @@ describe("Over / Under strategy", () => {
     });
   });
 
-  it("applies the selected multiplier once per consecutive loss", () => {
-    expect(stakeForLossStreak(1, 1.5, 0)).toBe(1);
-    expect(stakeForLossStreak(1, 1.5, 1)).toBe(1.5);
-    expect(stakeForLossStreak(1, 1.5, 2)).toBe(2.25);
+  it("applies the fixed six times multiplier per consecutive loss", () => {
+    expect(stakeForLossStreak(1, 0)).toBe(1);
+    expect(stakeForLossStreak(1, 1)).toBe(6);
+    expect(stakeForLossStreak(1, 2)).toBe(36);
+    expect(stakeForLossStreak(0.5, 3)).toBe(108);
   });
 
   it("recognizes final contracts and classifies their result", () => {

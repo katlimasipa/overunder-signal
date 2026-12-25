@@ -20,7 +20,6 @@ export interface BotOptions {
   currency: string;
   duration: number;
   baseStake: number;
-  recoveryMultiplier: number;
   takeProfit: number | null;
   stopLoss: number | null;
   failedCyclesToWait?: number;
@@ -169,11 +168,7 @@ export class DerivBot {
     const signal = signalForDigit(digit, this.lossStreak, recoveryStrategy);
     if (!signal) return;
 
-    const stake = stakeForLossStreak(
-      this.options.baseStake,
-      this.options.recoveryMultiplier,
-      this.lossStreak,
-    );
+    const stake = stakeForLossStreak(this.options.baseStake, this.lossStreak);
     if (this.options.takeProfit !== null && this.pnl >= this.options.takeProfit) {
       this.pause();
       this.callbacks.onStop("Your take profit limit has been reached.");

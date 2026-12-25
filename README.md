@@ -20,7 +20,7 @@ Deriv hosts the sign-in and registration screens. The app uses Authorization Cod
 
 - The bot waits for a live tick whose last decimal digit is `0` or `1`, then requests an `Over 1` contract.
 - After a losing contract, it requests `Under 8` contracts until one wins, then returns to signal analysis.
-- The selected recovery multiplier is applied to the stake after each consecutive loss.
+- The fixed ×6 recovery multiplier is applied to the stake after each consecutive loss.
 - One contract is monitored at a time. Pausing stops new entries and lets an open contract settle.
 - Take-profit and stop-loss limits use the session's realized profit/loss. A proposed recovery stake that would exceed the stop-loss limit is skipped.
 - Demo accounts are the default selection when available. Starting a real account requires a second confirmation.
