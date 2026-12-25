@@ -1,7 +1,12 @@
 import { describe, expect, it, vi } from "vitest";
 
 import { DerivBot, type BotCallbacks, type BotOptions } from "@/lib/deriv-bot";
-import type { DerivMessage, DerivSocketClient, DerivTick } from "@/lib/deriv-socket";
+import {
+  DerivConnectionError,
+  type DerivMessage,
+  type DerivSocketClient,
+  type DerivTick,
+} from "@/lib/deriv-socket";
 
 class FakeDerivSocket {
   requests: Array<Record<string, unknown>> = [];
@@ -11,9 +16,26 @@ class FakeDerivSocket {
   forgotten: string[] = [];
   watchedContractId: number | null = null;
   private contractNumber = 0;
+  closeHandler: (() => void) | null = null;
+  reconnectFailures = 0;
+  reconnectAttempts = 0;
+  loseBuyResponse = false;
+  statementRows: Array<Record<string, unknown>> = [];
 
-  onClose() {
-    return () => {};
+  onClose(handler: () => void) {
+    this.closeHandler = handler;
+    return () => {
+      this.closeHandler = null;
+    };
+  }
+
+  async reconnect() {
+    this.reconnectAttempts += 1;
+    if (this.reconnectFailures-- > 0) throw new DerivConnectionError("Offline");
+  }
+
+  disconnect() {
+    this.closeHandler?.();
   }
 
   onTick(handler: (tick: DerivTick) => void) {
@@ -35,14 +57,17 @@ class FakeDerivSocket {
         proposal: {
           id: `proposal-${this.requests.length}`,
           ask_price: payload["amount"] as number,
+          shortcode: "TEST-CONTRACT",
         },
         subscription: { id: `proposal-stream-${this.requests.length}` },
       };
     }
     if ("buy" in payload) {
       this.contractNumber += 1;
+      if (this.loseBuyResponse) throw new DerivConnectionError("Response lost");
       return { buy: { contract_id: this.contractNumber } };
     }
+    if ("statement" in payload) return { statement: { transactions: this.statementRows } };
     return {};
   }
 
@@ -90,6 +115,127 @@ async function until(condition: () => boolean) {
 }
 
 describe("Deriv bot", () => {
+  it("keeps retrying after repeated outages and resumes until the user stops", async () => {
+    vi.useFakeTimers();
+    try {
+      const socket = new FakeDerivSocket();
+      socket.reconnectFailures = 4;
+      const onConnection = vi.fn();
+      const onStop = vi.fn();
+      const bot = new DerivBot(socket as unknown as DerivSocketClient, options, {
+        onTrade: vi.fn(),
+        onPnl: vi.fn(),
+        onStop,
+        onError: vi.fn(),
+        onConnection,
+      });
+      await bot.start();
+      socket.disconnect();
+      await vi.advanceTimersByTimeAsync(60_000);
+      expect(socket.reconnectAttempts).toBeGreaterThan(4);
+      expect(bot.isActive).toBe(true);
+      expect(onStop).not.toHaveBeenCalled();
+      expect(onConnection).toHaveBeenLastCalledWith("connected");
+      bot.pause();
+      await vi.advanceTimersByTimeAsync(120_000);
+      expect(socket.reconnectAttempts).toBe(5);
+    } finally {
+      vi.useRealTimers();
+    }
+  });
+
+  it("reconnects and monitors an open contract before placing another trade", async () => {
+    vi.useFakeTimers();
+    try {
+      const socket = new FakeDerivSocket();
+      const onTrade = vi.fn();
+      const onStop = vi.fn();
+      const bot = new DerivBot(
+        socket as unknown as DerivSocketClient,
+        { ...options, takeProfit: 0.5 },
+        {
+          onTrade,
+          onPnl: vi.fn(),
+          onStop,
+          onError: vi.fn(),
+        },
+      );
+      await bot.start();
+      socket.emitTick(1, "4.551");
+      await vi.advanceTimersByTimeAsync(0);
+      expect(bot.hasOpenContract).toBe(true);
+      socket.disconnect();
+      await vi.advanceTimersByTimeAsync(2000);
+      socket.emitTick(2, "4.550");
+      expect(socket.requests.filter((request) => "buy" in request)).toHaveLength(1);
+      socket.settle(0.82);
+      expect(onTrade.mock.calls.map(([trade]) => trade.status)).toEqual(["Open", "Won"]);
+      expect(onStop).toHaveBeenCalledWith("Your take profit limit has been reached.");
+      expect(bot.isActive).toBe(false);
+    } finally {
+      vi.useRealTimers();
+    }
+  });
+
+  it("reconciles a lost buy response without buying twice", async () => {
+    vi.useFakeTimers();
+    try {
+      const socket = new FakeDerivSocket();
+      socket.loseBuyResponse = true;
+      socket.statementRows = [
+        {
+          contract_id: 1,
+          amount: -1,
+          shortcode: "TEST-CONTRACT",
+          transaction_time: Math.floor(Date.now() / 1000),
+        },
+      ];
+      const onTrade = vi.fn();
+      const bot = new DerivBot(socket as unknown as DerivSocketClient, options, {
+        onTrade,
+        onPnl: vi.fn(),
+        onStop: vi.fn(),
+        onError: vi.fn(),
+      });
+      await bot.start();
+      socket.emitTick(1, "4.551");
+      await vi.advanceTimersByTimeAsync(2000);
+      expect(socket.requests.filter((request) => "buy" in request)).toHaveLength(1);
+      expect(socket.requests.some((request) => "statement" in request)).toBe(true);
+      expect(bot.hasOpenContract).toBe(true);
+      expect(onTrade).toHaveBeenCalledWith(expect.objectContaining({ status: "Open" }));
+      bot.pause();
+      socket.settle(-1);
+    } finally {
+      vi.useRealTimers();
+    }
+  });
+
+  it("cancels retries when stopped during an outage", async () => {
+    vi.useFakeTimers();
+    try {
+      const socket = new FakeDerivSocket();
+      socket.reconnectFailures = 100;
+      const bot = new DerivBot(socket as unknown as DerivSocketClient, options, {
+        onTrade: vi.fn(),
+        onPnl: vi.fn(),
+        onStop: vi.fn(),
+        onError: vi.fn(),
+      });
+      await bot.start();
+      socket.disconnect();
+      await vi.advanceTimersByTimeAsync(7000);
+      const attempts = socket.reconnectAttempts;
+      expect(attempts).toBeGreaterThan(1);
+      bot.pause();
+      await vi.advanceTimersByTimeAsync(300_000);
+      expect(socket.reconnectAttempts).toBe(attempts);
+      expect(bot.isActive).toBe(false);
+    } finally {
+      vi.useRealTimers();
+    }
+  });
+
   it("places Over 1 on a zero/one tick, recovers with Under 8, and resumes analysis after a win", async () => {
     const socket = new FakeDerivSocket();
     const updates: Array<{ contract?: string; status?: string; profit?: number | null }> = [];

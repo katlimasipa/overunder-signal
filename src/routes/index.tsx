@@ -111,6 +111,8 @@ interface InstallPromptEvent extends Event {
 function Dashboard() {
   const [isDark, setIsDark] = useState(false);
   const [isRunning, setIsRunning] = useState(false);
+  const [botReconnecting, setBotReconnecting] = useState(false);
+  const [reconnectDetail, setReconnectDetail] = useState("");
   const [botBusy, setBotBusy] = useState(false);
   const [symbol, setSymbol] = useState<string>("1HZ100V");
   const [stake, setStake] = useState("1.00");
@@ -204,7 +206,9 @@ function Dashboard() {
         ? "Over 1 · entry"
         : "Waiting for 0 or 1";
   const botStatus = isRunning
-    ? "Running"
+    ? botReconnecting
+      ? "Reconnecting"
+      : "Running"
     : hasOpenTrade
       ? "Finishing open trade"
       : botBusy
@@ -556,18 +560,23 @@ function Dashboard() {
     setBotBusy(true);
     let createdSessionId: string | null = null;
     try {
-      const otpResponse = await fetch("/api/deriv/otp", {
-        method: "POST",
-        headers: { "content-type": "application/json" },
-        credentials: "same-origin",
-        cache: "no-store",
-        body: JSON.stringify({ accountId: selectedAccount.accountId }),
-      });
-      const otpPayload = (await otpResponse.json()) as { url?: string; error?: string };
-      if (!otpResponse.ok || !otpPayload.url)
-        throw new Error(otpPayload.error ?? "Could not connect to this Deriv account.");
+      const accountId = selectedAccount.accountId;
+      const getConnectionUrl = async () => {
+        const otpResponse = await fetch("/api/deriv/otp", {
+          method: "POST",
+          headers: { "content-type": "application/json" },
+          credentials: "same-origin",
+          cache: "no-store",
+          body: JSON.stringify({ accountId }),
+          signal: AbortSignal.timeout(15_000),
+        });
+        const otpPayload = (await otpResponse.json()) as { url?: string; error?: string };
+        if (!otpResponse.ok || !otpPayload.url)
+          throw new Error(otpPayload.error ?? "Could not connect to this Deriv account.");
 
-      const socket = new DerivSocketClient(otpPayload.url);
+        return otpPayload.url;
+      };
+      const socket = new DerivSocketClient(await getConnectionUrl(), getConnectionUrl);
       const newSession = createTradingSession(makeSessionId(), selectedAccount.currency);
       createdSessionId = newSession.id;
       activeSessionIdRef.current = newSession.id;
@@ -637,6 +646,11 @@ function Dashboard() {
           },
           onStop: (reason) => {
             setIsRunning(false);
+            setBotReconnecting(false);
+            if (reason === "Bot paused before the contract was placed.") {
+              closeBotSocket(runner, socket);
+              return;
+            }
             if (
               sessionRecordsRef.current.find((session) => session.id === newSession.id)?.status !==
               "saved"
@@ -647,25 +661,22 @@ function Dashboard() {
             closeBotSocket(runner, socket);
           },
           onError: (error) => {
-            setIsRunning(false);
-            if (pendingSessionSaveIdRef.current === newSession.id) {
-              pendingSessionSaveIdRef.current = null;
-            }
-            closeSession(newSession.id, "interrupted");
-            setHasOpenTrade(runner.hasOpenContract);
-            showNotice(
-              runner.hasOpenContract
-                ? "Deriv disconnected while a contract was open. Check your Deriv contract history before starting again."
-                : error.message,
-            );
-            closeBotSocket(runner, socket);
+            showNotice(error.message);
+          },
+          onConnection: (state, detail) => {
+            if (botRef.current !== runner) return;
+            setBotReconnecting(state === "reconnecting");
+            setReconnectDetail(state === "reconnecting" ? (detail ?? "") : "");
           },
         },
       );
       botSocketRef.current = socket;
       botRef.current = runner;
+      setBotReconnecting(false);
       setIsRunning(true);
-      await runner.start();
+      const started = runner.start();
+      setBotBusy(false);
+      await started;
       if (!runner.isActive) setIsRunning(false);
     } catch (error) {
       setIsRunning(false);
@@ -686,6 +697,7 @@ function Dashboard() {
     runner?.pause();
     if (activeSessionIdRef.current) closeSession(activeSessionIdRef.current, "paused");
     setIsRunning(false);
+    setBotReconnecting(false);
     if (runner && !runner.isBusy) closeBotSocket(runner, botSocketRef.current);
     showNotice("Bot paused. An open trade will still be monitored until it settles.");
   }
@@ -695,6 +707,7 @@ function Dashboard() {
     runner?.pause();
     if (activeSessionIdRef.current) closeSession(activeSessionIdRef.current, "stopped");
     setIsRunning(false);
+    setBotReconnecting(false);
     if (runner && !runner.isBusy) closeBotSocket(runner, botSocketRef.current);
     showNotice(
       runner?.hasOpenContract
@@ -710,6 +723,7 @@ function Dashboard() {
     botSocketRef.current = null;
     activeSessionIdRef.current = null;
     setHasOpenTrade(false);
+    setBotReconnecting(false);
   }
 
   async function exportTrades() {
@@ -939,6 +953,18 @@ function Dashboard() {
             </Button>
           </div>
         </div>
+
+        {botReconnecting && (
+          <p
+            role="status"
+            className="mb-3 rounded-md border border-amber-500/40 bg-amber-500/10 px-3 py-2 text-sm text-foreground"
+          >
+            Reconnecting to Deriv. The bot will keep trying until you stop it.
+            {reconnectDetail && (
+              <span className="mt-1 block text-xs text-muted-foreground">{reconnectDetail}</span>
+            )}
+          </p>
+        )}
 
         <div className="mb-3 grid grid-cols-2 gap-2 sm:grid-cols-3 xl:grid-cols-5">
           <Metric

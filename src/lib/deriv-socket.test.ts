@@ -8,11 +8,13 @@ class FakeWebSocket extends EventTarget {
   static readonly CLOSING = 2;
   static readonly CLOSED = 3;
   static latest: FakeWebSocket | null = null;
+  static urls: string[] = [];
   readyState = FakeWebSocket.CONNECTING;
   readonly sent: Array<Record<string, unknown>> = [];
 
-  constructor(_url: string) {
+  constructor(url: string) {
     super();
+    FakeWebSocket.urls.push(url);
     FakeWebSocket.latest = this;
     queueMicrotask(() => {
       this.readyState = FakeWebSocket.OPEN;
@@ -57,6 +59,24 @@ describe("Deriv WebSocket contract monitoring", () => {
   afterEach(() => {
     vi.unstubAllGlobals();
     FakeWebSocket.latest = null;
+    FakeWebSocket.urls = [];
+  });
+
+  it("uses a fresh authenticated URL for each reconnect", async () => {
+    vi.stubGlobal("WebSocket", FakeWebSocket);
+    const freshUrl = vi.fn().mockResolvedValue("wss://deriv.example/new-otp");
+    const client = new DerivSocketClient("wss://deriv.example/first-otp", freshUrl);
+    const onClose = vi.fn();
+    client.onClose(onClose);
+    await client.connect();
+    await client.reconnect();
+    expect(FakeWebSocket.urls).toEqual([
+      "wss://deriv.example/first-otp",
+      "wss://deriv.example/new-otp",
+    ]);
+    expect(freshUrl).toHaveBeenCalledOnce();
+    expect(onClose).not.toHaveBeenCalled();
+    client.close();
   });
 
   it("sends an integer contract ID and forwards the final contract update", async () => {
